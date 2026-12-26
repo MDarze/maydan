@@ -24,7 +24,7 @@ button:disabled{opacity:.65;cursor:wait}.settings .notice{display:block;margin:0
 <body>
 <header class="bar"><div class="wrap row top">
 <div class="brand"><svg viewBox="0 0 44 46" aria-hidden="true"><path d="M22 44C18 39 4 29 4 19a18 18 0 1 1 36 0c0 10-14 20-18 25Z" fill="#2459dd"/><path d="M12 15h20v12H12z" fill="#fff"/><path d="M11 18l3-7h16l3 7a3.6 3.6 0 0 1-7.3 0 3.7 3.7 0 0 1-7.4 0 3.6 3.6 0 0 1-7.3 0Z" fill="#fff" stroke="#2459dd" stroke-width="1.5"/><path d="M20 23h5v5h-5z" fill="#2459dd"/></svg>ميدان</div>
-<nav class="guideTabs"><button id="all" class="on" data-act="all"><s-icon n="store"></s-icon>الأماكن</button><button id="guideBtn" data-act="guide"><s-icon n="talk"></s-icon>دليل الزيارة</button><button hidden id="deskBtn" data-act="desk"></button></nav>
+<nav class="guideTabs"><button id="all" class="on" data-act="all"><s-icon n="store"></s-icon>الأماكن</button><button id="guideBtn" data-act="guide"><s-icon n="talk"></s-icon>دليل الزيارة</button><button id="deskBtn" data-act="desk"><s-icon n="book"></s-icon>أبحاث السوق</button></nav>
 <div class="push row topActions"><button type="button" class="status" id="status" data-act="team" aria-label="بيانات الفريق"></button><button class="profile" id="profile" data-act="team"></button></div>
 </div></header>
 <main class="wrap"><div id="regular">
@@ -183,7 +183,7 @@ async function startTeam(create){
  const list=create?[]:await unpack(s.key,r.ciphertext,r.version);
  localStorage.setItem(storeKey,code);localStorage.setItem(nameKey,name);
  session=s;rows=list;revision=r.version;me=name;pending='';setFresh(true);busy(false);modal.close();changeTab('all');
- if(create)team();else say('فتحت سجل الفريق');authorize()
+ if(create)team();else say('فتحت سجل الفريق')
  }catch(e){busy(false);errorAt(e.name==='SecurityError'?'فعّل التخزين في المتصفح علشان تقدر تفتح السجل.':e.message)}
 }
 function inviteLink(){return (onGH?location.origin+location.pathname:HOST+'/team.html')+'#join='+session.code}
@@ -203,7 +203,7 @@ async function copy(){
 }
 function leave(){
  if(!confirm('احتفظ برابط الدعوة الأول علشان تقدر ترجع للسجل. تخرج من الجهاز ده؟'))return;
- gate();sessionStorage.removeItem('m:invite');localStorage.removeItem(storeKey);localStorage.removeItem(nameKey);location.reload()
+ gate();localStorage.removeItem(storeKey);localStorage.removeItem(nameKey);location.reload()
 }
 const gear=['إحنا نوفرها','المكان يوفرها'],kinds=['تصوير عام','مهمة محددة','شرح خطوة بخطوة'];
 const prices=i=>[50,100,150,200,250,300].map(n=>i===1?n*1.4:n).map(Math.round).filter(n=>n<=300).map(String);
@@ -308,40 +308,31 @@ function guideClick(act){
  }
  }
 }
-let libraryItems=null,accessBusy=false;
-function loadPass(){
- const input=location.hash.match(/^#access=([A-Za-z0-9_-]{43})$/);
- if(input){sessionStorage.setItem('m:invite',input[1]);history.replaceState(null,'',location.pathname+location.search)}
-}
+let libraryItems=null,deskState='',deskRequest=null;
 function gate(){
- libraryItems=null;
- $('desk').innerHTML='';$('deskBtn').hidden=true;
+ libraryItems=null;deskState='';deskRequest=null;$('desk').innerHTML='';
  if(mode==='desk')changeTab('all')
 }
 async function authorize(manual=false){
- const profile=me,code=sessionStorage.getItem('m:invite'),key='m:read:'+profile;
- if(!session||!profile){if(code)banner('افتح سجل الفريق باسمك الأول، وبعدها ارجع لرابط التفعيل على نفس المتصفح.','team','فتح السجل');return}
- if(accessBusy)return;
- let device=localStorage.getItem(key);
- if(!code&&!device){gate();return}
- if(!device){device=randomKey();localStorage.setItem(key,device)}
- accessBusy=true;
+ if(!session||deskRequest||mode!=='desk')return;
+ const active=session,controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),13000);
+ deskRequest=controller;
  try{
- const resp=await fetch(endpoint.replace(/sync$/,'desk'),{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({device,code,profile}),credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(13000)});
- if(profile!==me)return;
- if(!resp.ok){
- if(resp.status===403){gate();if(code){sessionStorage.removeItem('m:invite');banner('اتأكد إنك اخترت اسمك الصح وإن الدعوة ما اتفعّلتش على جهاز تاني.')}return}
- throw Error()
+ const resp=await fetch(endpoint.replace(/sync$/,'desk'),{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({token:active.token}),credentials:'omit',cache:'no-store',signal:controller.signal});
+ if(active!==session||controller!==deskRequest)return;
+ if(resp.status===403){libraryItems=null;deskState='other';return}
+ if(!resp.ok)throw Error();
+ const v=await resp.json();if(active!==session||controller!==deskRequest)return;
+ libraryItems=v.items;deskState='';if(manual)say('تم التحديث')
+ }catch{if(active===session&&controller===deskRequest){deskState='error';if(libraryItems)say('التحديث ما تمش. ده آخر تقرير متاح.')}}finally{
+ clearTimeout(timeout);if(controller===deskRequest){deskRequest=null;if(mode==='desk')paintDesk()}
  }
- const v=await resp.json();if(profile!==me)return;libraryItems=v.items;
- $('deskBtn').innerHTML=ico('book')+esc(v.label);$('deskBtn').hidden=false;
- if(code){sessionStorage.removeItem('m:invite');banner('');changeTab('desk');say('تم التفعيل على المتصفح ده')}
- else if(mode==='desk'){paintDesk();if(manual)say('تمت المراجعة')}
- }catch{if(code||manual||mode==='desk')say('تعذّر التحديث. جرّب تاني لما الاتصال يرجع.')}
- finally{accessBusy=false}
 }
 function paintDesk(){
- if(!libraryItems)return;
+ if(!libraryItems){
+ const notice=!session?'افتح دعوة سجل الفريق عشان تشوف تقارير السوق والفرص.':deskState==='other'?'التقارير متاحة في سجل الفريق اللي عليه الأماكن. افتح نفس رابط الفريق على الموبايل.':deskState==='error'?'تعذّر تحميل التقرير. راجع الإنترنت وجرّب تاني.':'جارٍ تحميل آخر تقرير…';
+ $('desk').innerHTML='<div class="intro"><h1>أبحاث السوق</h1></div><div class="panel pad settings"><p>'+notice+'</p>'+(!session?'<button class="btn primary" data-act="haveinvite">معايا رابط دعوة</button>':deskState==='other'?'<button class="btn" data-act="team">بيانات الفريق</button>':deskState==='error'?'<button class="btn" data-act="reloadDesk">إعادة المحاولة</button>':'')+'</div>';return
+ }
  const first=libraryItems[0];
  const section=i=>'<article class="panel pad report"><h2>قرار اليوم</h2><p>'+esc(i.decision)+'</p><h3>الخطوات الجاية</h3><ol>'+i.actions.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ol></article><h2 class="sectionTitle">الفرص والمتابعة</h2><div class="briefs">'+i.news.map(n=>'<article class="panel pad"><b>'+esc(n.name)+'</b><p>'+esc(n.status)+'</p>'+(/^https:\/\/[^\s]+$/.test(n.url)?'<a class="row" target="_blank" rel="noopener noreferrer" href="'+esc(n.url)+'">المصدر '+ico('left')+'</a>':'')+'</article>').join('')+'</div><article class="panel pad lesson"><h2>درس من الصناعة</h2><p>'+esc(i.lesson)+'</p></article>';
  $('desk').innerHTML='<div class="intro row between"><div><h1>'+esc($('deskBtn').textContent)+'</h1><p class="sub">آخر تقرير · '+esc(first?.day||'—')+'</p></div><button class="btn" data-act="reloadDesk">'+ico('refresh')+'تحديث</button></div>'+(first?section(first):'<p>لسه مفيش تقرير.</p>')+libraryItems.slice(1).map(i=>'<details><summary>'+esc(i.day)+'</summary>'+section(i)+'</details>').join('')
@@ -449,7 +440,7 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('[data-act]');if(!b||saving||loading)return;
  const act=b.dataset.act;
  guideClick(act);
- if(act==='desk'&&libraryItems){changeTab('desk');authorize()}
+ if(act==='desk'){changeTab('desk');authorize()}
  if(act==='reloadDesk')authorize(true);
  if(['all','agenda','archive'].includes(act))changeTab(act==='agenda'&&mode==='agenda'?'all':act);
  if(act==='reset'){clearFilters();render()}
@@ -467,7 +458,7 @@ document.addEventListener('click',e=>{
  if(act==='toggle'&&(edited.archived||confirm('تنقل المكان للأرشيف؟ تقدر ترجّعه في أي وقت.')))commit({...edited,archived:!edited.archived});
  if(act==='close')modal.close()
 });
-document.addEventListener('change',e=>{if(e.target.id==='pick'){me=e.target.value;localStorage.setItem(nameKey,me);gate();render();authorize()}});
+document.addEventListener('change',e=>{if(e.target.id==='pick'){me=e.target.value;localStorage.setItem(nameKey,me);render()}});
 $('query').oninput=render;
 $('whoFilter').innerHTML='<option value="">كل الفريق</option>'+opt(people,'');
 $('phaseFilter').innerHTML='<option value="">كل المراحل</option>'+opt(stages,'');
@@ -483,12 +474,12 @@ async function init(){
  render();status();
  try{
  if(!window.crypto?.subtle)throw Error();
- loadPass();pending=readInvite();
+ pending=readInvite();
  const k=parseKey(localStorage.getItem(storeKey)),saved=localStorage.getItem(nameKey);
  if(pending&&k&&pending!==k){pending='';banner('الجهاز مرتبط بسجل مختلف. احتفظ برابطه وسجّل الخروج قبل فتح دعوة تانية.','team','الفريق')}
  if(k&&people.includes(saved)){
  me=saved;pending='';loading=true;render();session=await credentials(k);status();await poll();loading=false;render()
- }else if(pending)team(true);await authorize()
+ }else if(pending)team(true);if(mode==='desk'){paintDesk();await authorize()}
  }catch{loading=false;render();banner('افتح الرابط في متصفح حديث وفعّل التخزين.')}
 }
 init();
